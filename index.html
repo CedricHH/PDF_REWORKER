@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sachkunde PDF Editor - Automatische Tabellenerkennung</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    </script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
+
+        #canvas-container {
+            position: relative;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+            margin: 0 auto;
+            border: 1px solid #e5e7eb;
+            background-color: white;
+            overflow: visible;
+            border-radius: 4px;
+        }
+
+        .field-wrapper {
+            position: absolute;
+            z-index: 10;
+        }
+
+        .field-wrapper:hover .field-delete-btn {
+            opacity: 1;
+        }
+
+        .field-delete-btn {
+            position: absolute;
+            top: -8px;
+            right: -8px;
+            width: 16px;
+            height: 16px;
+            background: #ef4444;
+            color: white;
+            border: none;
+            border-radius: 50%;
+            font-size: 10px;
+            line-height: 1;
+            cursor: pointer;
+            opacity: 0;
+            transition: opacity 0.15s;
+            z-index: 30;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .field-delete-btn:hover {
+            background: #dc2626;
+            transform: scale(1.1);
+        }
+
+        .table-cell-input {
+            width: 100%;
+            height: 100%;
+            background-color: rgba(255, 255, 255, 0.98);
+            border: 1px solid rgba(59, 130, 246, 0.4);
+            padding: 1px 3px;
+            font-family: Helvetica, Arial, sans-serif;
+            color: #000;
+            box-sizing: border-box;
+            overflow: hidden;
+            cursor: text;
+            transition: all 0.15s ease;
+            border-radius: 2px;
+        }
+
+        .table-cell-input:hover {
+            background-color: rgba(219, 234, 254, 0.95);
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+        }
+
+        .table-cell-input:focus {
+            outline: none;
+            background-color: #fff;
+            border: 2px solid #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3);
+            z-index: 20;
+        }
+
+        /* Context Menu */
+        #context-menu {
+            position: fixed;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+            padding: 8px 0;
+            z-index: 1000;
+            display: none;
+            min-width: 180px;
+        }
+
+        #context-menu.visible {
+            display: block;
+        }
+
+        .context-item {
+            padding: 8px 16px;
+            cursor: pointer;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .context-item:hover {
+            background: #f3f4f6;
+        }
+
+        .context-divider {
+            height: 1px;
+            background: #e5e7eb;
+            margin: 4px 0;
+        }
+
+        .loader {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid #fff;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 16px;
+            box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.15);
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-weight: 600;
+            transition: all 0.2s;
+            border: none;
+            cursor: pointer;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .btn-secondary {
+            background: #f3f4f6;
+            color: #374151;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-weight: 500;
+            transition: all 0.2s;
+            border: 1px solid #e5e7eb;
+            cursor: pointer;
+        }
+
+        .btn-secondary:hover {
+            background: #e5e7eb;
+        }
+
+        .btn-select-active {
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
+            color: white !important;
+            border: none !important;
+        }
+
+        .status-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 13px;
+            font-weight: 500;
+        }
+
+        .status-success {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .status-info {
+            background: #dbeafe;
+            color: #1e40af;
+        }
+
+        .status-warning {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        /* Selection Rectangle Styles */
+        #selection-rect {
+            position: absolute;
+            border: 2px dashed #f59e0b;
+            background-color: rgba(245, 158, 11, 0.15);
+            pointer-events: none;
+            z-index: 100;
+            display: none;
+        }
+
+        #selection-rect.active {
+            display: block;
+        }
+
+        #region-overlay {
+            position: absolute;
+            border: 3px solid #22c55e;
+            background-color: rgba(34, 197, 94, 0.1);
+            z-index: 50;
+            display: none;
+        }
+
+        #region-overlay.visible {
+            display: block;
+        }
+
+        #region-overlay .region-label {
+            position: absolute;
+            top: -24px;
+            left: 0;
+            background: #22c55e;
+            color: white;
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 4px 4px 0 0;
+            font-weight: 600;
+        }
+
+        #region-overlay .remove-btn {
+            position: absolute;
+            top: -24px;
+            right: 0;
+            background: #ef4444;
+            color: white;
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 4px 4px 0 0;
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        #region-overlay .remove-btn:hover {
+            background: #dc2626;
+        }
+
+        .selecting-mode #canvas-container {
+            cursor: crosshair;
+        }
+    </style>
+</head>
+
+<body class="flex flex-col min-h-screen">
+
+    <!-- Header -->
+    <header class="glass-panel mx-4 mt-4 p-4 flex justify-between items-center">
+        <div>
+            <h1 class="text-xl font-bold text-gray-800">🔍 Sachkunde-Tabellen Editor</h1>
+            <p class="text-sm text-gray-500">Automatische Tabellenerkennung mit Bereichsauswahl</p>
+        </div>
+        <div class="flex gap-3 items-center">
+            <div id="status-area"></div>
+            <button onclick="document.getElementById('file-upload').click()"
+                class="btn-secondary flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24"
+                    stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                </svg>
+                PDF hochladen
+            </button>
+            <input type="file" id="file-upload" accept="application/pdf" class="hidden" />
+
+            <button onclick="downloadPdf()" id="download-btn" disabled class="btn-primary flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24"
+                    stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                PDF Speichern
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <div class="flex flex-1 p-4 gap-4 overflow-hidden">
+
+        <!-- Sidebar -->
+        <aside class="w-80 glass-panel p-5 flex flex-col gap-4 overflow-y-auto">
+
+            <!-- Region Selection -->
+            <div class="border-b pb-4">
+                <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">📐 Bereichsauswahl</h3>
+                <div class="space-y-2">
+                    <button onclick="toggleSelectionMode()" id="select-region-btn" disabled
+                        class="w-full btn-secondary text-sm py-2 flex items-center justify-center gap-2">
+                        ✂️ Bereich auswählen
+                    </button>
+                    <p class="text-xs text-gray-500 italic">Ziehen Sie ein Rechteck über die Tabelle, um nur diesen
+                        Bereich zu scannen.</p>
+                    <div id="region-info"
+                        class="hidden bg-green-50 p-2 rounded text-xs text-green-800 border border-green-200">
+                        <strong>Bereich ausgewählt!</strong>
+                        <div id="region-coords" class="mt-1 font-mono"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">⚙️
+                    Erkennungs-Einstellungen</h3>
+                <div class="space-y-3">
+                    <div>
+                        <label class="text-xs text-gray-600 block mb-1">Min. Zellenbreite (px)</label>
+                        <input type="number" id="minCellWidth" value="30" min="10" max="200"
+                            class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="text-xs text-gray-600 block mb-1">Min. Zellenhöhe (px)</label>
+                        <input type="number" id="minCellHeight" value="12" min="5" max="100"
+                            class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="text-xs text-gray-600 block mb-1">Linien-Schwellenwert</label>
+                        <input type="number" id="lineThreshold" value="20" min="5" max="100"
+                            class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="text-xs text-gray-600 block mb-1">Toleranz</label>
+                        <input type="number" id="tolerance" value="3" min="1" max="20"
+                            class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" id="skipHeaders" checked class="rounded">
+                        <label for="skipHeaders" class="text-sm text-gray-700">Header-Zeile überspringen</label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Font Size Control -->
+            <div class="border-t pt-4">
+                <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">🔤 Schriftgröße</h3>
+                <div class="space-y-3">
+                    <div>
+                        <label class="text-xs text-gray-600 block mb-1">Globale Schriftgröße (px)</label>
+                        <div class="flex items-center gap-2">
+                            <input type="range" id="globalFontSize" value="12" min="8" max="24"
+                                class="flex-1 h-2 bg-gray-200 rounded-lg cursor-pointer"
+                                oninput="document.getElementById('fontSizeValue').textContent = this.value">
+                            <span id="fontSizeValue" class="text-sm font-mono w-8 text-center">12</span>
+                        </div>
+                    </div>
+                    <button onclick="applyGlobalFontSize()" class="w-full btn-secondary text-sm py-2">
+                        ✨ Auf alle Felder anwenden
+                    </button>
+                    <p class="text-xs text-gray-500 italic">💡 Rechtsklick auf ein Feld für individuelle Einstellungen.
+                    </p>
+                </div>
+            </div>
+
+            <div class="border-t pt-4">
+                <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">🎯 Aktionen</h3>
+                <div class="space-y-2">
+                    <button onclick="detectTableAndCreateFields()" id="detect-btn" disabled
+                        class="w-full btn-primary text-sm py-2">
+                        🔍 Tabelle erkennen & Felder erstellen
+                    </button>
+                    <button onclick="fillWithHinrichsData()" id="fill-btn" disabled
+                        class="w-full btn-secondary text-sm py-2">
+                        📝 Mit Dr. Hinrichs Daten füllen
+                    </button>
+                    <button onclick="clearAllFields()"
+                        class="w-full btn-secondary text-sm py-2 text-red-600 hover:bg-red-50">
+                        🗑️ Alle Felder löschen
+                    </button>
+                </div>
+            </div>
+
+            <div id="detection-results" class="border-t pt-4 hidden">
+                <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">📊 Erkennungs-Ergebnis
+                </h3>
+                <div id="results-content" class="text-sm text-gray-700 space-y-1"></div>
+            </div>
+
+            <div
+                class="mt-auto bg-gradient-to-r from-blue-50 to-purple-50 p-4 rounded-xl text-xs text-gray-700 border border-blue-100">
+                <strong class="text-blue-800">💡 Anleitung:</strong>
+                <ol class="list-decimal list-inside mt-2 space-y-1">
+                    <li>PDF hochladen</li>
+                    <li><strong>Bereich auswählen</strong> (Rechteck um Tabelle ziehen)</li>
+                    <li><strong>Tabelle erkennen</strong> klicken</li>
+                    <li>Daten automatisch einfügen</li>
+                    <li>PDF speichern</li>
+                </ol>
+            </div>
+        </aside>
+
+        <!-- Canvas Area -->
+        <main class="flex-1 overflow-auto flex justify-center items-start p-4 rounded-2xl"
+            style="background: rgba(255,255,255,0.3);" id="main-area">
+            <div id="canvas-wrapper" class="relative">
+                <div id="canvas-container" style="min-width: 400px; min-height: 300px;">
+                    <!-- Selection rectangle (drawn while selecting) -->
+                    <div id="selection-rect"></div>
+
+                    <!-- Region overlay (shows selected area) -->
+                    <div id="region-overlay">
+                        <span class="region-label">Erkennungsbereich</span>
+                        <span class="remove-btn" onclick="clearRegion()">✕ Löschen</span>
+                    </div>
+
+                    <div id="placeholder-msg"
+                        class="absolute inset-0 flex items-center justify-center text-gray-400 flex-col p-8">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-20 w-20 mb-4 opacity-40" fill="none"
+                            viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        <p class="text-lg font-medium">PDF hochladen</p>
+                        <p class="text-sm mt-1">Sachkundeerwerbstabelle(2).pdf</p>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Context Menu -->
+    <div id="context-menu">
+        <div class="context-item" onclick="setFieldFontSize(8)">🔤 8px (klein)</div>
+        <div class="context-item" onclick="setFieldFontSize(10)">🔤 10px</div>
+        <div class="context-item" onclick="setFieldFontSize(12)">🔤 12px</div>
+        <div class="context-item" onclick="setFieldFontSize(14)">🔤 14px</div>
+        <div class="context-item" onclick="setFieldFontSize(16)">🔤 16px (groß)</div>
+        <div class="context-divider"></div>
+        <div class="context-item" onclick="deleteCurrentField()" style="color: #ef4444;">🗑️ Feld löschen</div>
+    </div>
+
+    <script>
+        // ============================================
+        // STATE
+        // ============================================
+        let pdfDoc = null;
+        let pdfBytes = null;
+        let pdfPage = null;
+        let pageScale = 1.5;
+        let viewport = null;
+        let detectedCells = [];
+        let cellInputs = [];
+
+        // Region selection state
+        let isSelectingRegion = false;
+        let selectionStart = null;
+        let selectedRegion = null; // { x, y, width, height } in canvas coordinates
+
+        // ============================================
+        // PDF LOADING & RENDERING
+        // ============================================
+        document.getElementById('file-upload').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            setStatus('Lade PDF...', 'info');
+
+            const reader = new FileReader();
+            reader.onload = async function () {
+                const typedarray = new Uint8Array(this.result);
+                pdfBytes = typedarray.slice(0);
+
+                try {
+                    const loadingTask = pdfjsLib.getDocument(typedarray);
+                    pdfDoc = await loadingTask.promise;
+                    pdfPage = await pdfDoc.getPage(1);
+                    await renderPage();
+
+                    document.getElementById('placeholder-msg').style.display = 'none';
+                    document.getElementById('download-btn').disabled = false;
+                    document.getElementById('detect-btn').disabled = false;
+                    document.getElementById('select-region-btn').disabled = false;
+
+                    setStatus('PDF geladen ✓', 'success');
+                } catch (err) {
+                    console.error("Error loading PDF:", err);
+                    setStatus('Fehler beim Laden', 'warning');
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        async function renderPage() {
+            viewport = pdfPage.getViewport({ scale: pageScale });
+
+            const container = document.getElementById('canvas-container');
+
+            const existingCanvas = container.querySelector('canvas');
+            if (existingCanvas) existingCanvas.remove();
+
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+
+            container.style.width = `${viewport.width}px`;
+            container.style.height = `${viewport.height}px`;
+
+            container.insertBefore(canvas, container.firstChild);
+
+            await pdfPage.render({
+                canvasContext: context,
+                viewport: viewport
+            }).promise;
+        }
+
+        // ============================================
+        // REGION SELECTION
+        // ============================================
+        function toggleSelectionMode() {
+            isSelectingRegion = !isSelectingRegion;
+            const btn = document.getElementById('select-region-btn');
+            const body = document.body;
+
+            if (isSelectingRegion) {
+                btn.classList.add('btn-select-active');
+                btn.innerHTML = '🎯 Bereich ziehen...';
+                body.classList.add('selecting-mode');
+                setStatus('Ziehen Sie ein Rechteck', 'info');
+            } else {
+                btn.classList.remove('btn-select-active');
+                btn.innerHTML = '✂️ Bereich auswählen';
+                body.classList.remove('selecting-mode');
+            }
+        }
+
+        // Mouse events for region selection
+        const container = document.getElementById('canvas-container');
+        const selectionRect = document.getElementById('selection-rect');
+        const regionOverlay = document.getElementById('region-overlay');
+
+        container.addEventListener('mousedown', (e) => {
+            if (!isSelectingRegion) return;
+
+            const rect = container.getBoundingClientRect();
+            selectionStart = {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+
+            selectionRect.style.left = selectionStart.x + 'px';
+            selectionRect.style.top = selectionStart.y + 'px';
+            selectionRect.style.width = '0px';
+            selectionRect.style.height = '0px';
+            selectionRect.classList.add('active');
+        });
+
+        container.addEventListener('mousemove', (e) => {
+            if (!isSelectingRegion || !selectionStart) return;
+
+            const rect = container.getBoundingClientRect();
+            const currentX = e.clientX - rect.left;
+            const currentY = e.clientY - rect.top;
+
+            const x = Math.min(selectionStart.x, currentX);
+            const y = Math.min(selectionStart.y, currentY);
+            const width = Math.abs(currentX - selectionStart.x);
+            const height = Math.abs(currentY - selectionStart.y);
+
+            selectionRect.style.left = x + 'px';
+            selectionRect.style.top = y + 'px';
+            selectionRect.style.width = width + 'px';
+            selectionRect.style.height = height + 'px';
+        });
+
+        container.addEventListener('mouseup', (e) => {
+            if (!isSelectingRegion || !selectionStart) return;
+
+            const rect = container.getBoundingClientRect();
+            const endX = e.clientX - rect.left;
+            const endY = e.clientY - rect.top;
+
+            const x = Math.min(selectionStart.x, endX);
+            const y = Math.min(selectionStart.y, endY);
+            const width = Math.abs(endX - selectionStart.x);
+            const height = Math.abs(endY - selectionStart.y);
+
+            // Minimum size check
+            if (width > 20 && height > 20) {
+                selectedRegion = { x, y, width, height };
+
+                // Show region overlay
+                regionOverlay.style.left = x + 'px';
+                regionOverlay.style.top = y + 'px';
+                regionOverlay.style.width = width + 'px';
+                regionOverlay.style.height = height + 'px';
+                regionOverlay.classList.add('visible');
+
+                // Show region info
+                document.getElementById('region-info').classList.remove('hidden');
+                document.getElementById('region-coords').textContent =
+                    `X: ${Math.round(x)}, Y: ${Math.round(y)}, B: ${Math.round(width)}, H: ${Math.round(height)}`;
+
+                setStatus('Bereich ausgewählt ✓', 'success');
+            }
+
+            // Reset selection state
+            selectionRect.classList.remove('active');
+            selectionStart = null;
+
+            // Exit selection mode
+            toggleSelectionMode();
+        });
+
+        function clearRegion() {
+            selectedRegion = null;
+            regionOverlay.classList.remove('visible');
+            document.getElementById('region-info').classList.add('hidden');
+            setStatus('Bereich gelöscht', 'info');
+        }
+
+        // ============================================
+        // TABLE LINE DETECTION
+        // ============================================
+        async function detectLines() {
+            const settings = getSettings();
+
+            const operatorList = await pdfPage.getOperatorList();
+
+            const horizontalLines = [];
+            const verticalLines = [];
+
+            for (let i = 0; i < operatorList.fnArray.length; i++) {
+                const fn = operatorList.fnArray[i];
+                const args = operatorList.argsArray[i];
+
+                if (fn === pdfjsLib.OPS.constructPath) {
+                    const ops = args[0];
+                    const coords = args[1];
+
+                    let currentX = 0, currentY = 0;
+                    let opIndex = 0, coordIndex = 0;
+
+                    while (opIndex < ops.length) {
+                        const op = ops[opIndex];
+
+                        if (op === pdfjsLib.OPS.moveTo) {
+                            currentX = coords[coordIndex];
+                            currentY = coords[coordIndex + 1];
+                            coordIndex += 2;
+                        } else if (op === pdfjsLib.OPS.lineTo) {
+                            const targetX = coords[coordIndex];
+                            const targetY = coords[coordIndex + 1];
+
+                            const dx = Math.abs(targetX - currentX);
+                            const dy = Math.abs(targetY - currentY);
+
+                            // Horizontal line
+                            if (dy < settings.tolerance && dx > settings.lineThreshold) {
+                                const y = viewport.height - (currentY * pageScale);
+                                const x1 = Math.min(currentX, targetX) * pageScale;
+                                const x2 = Math.max(currentX, targetX) * pageScale;
+
+                                // Check if line is within selected region
+                                if (isLineInRegion(x1, x2, y, y, 'horizontal')) {
+                                    if (!horizontalLines.some(line => Math.abs(line - y) < settings.tolerance * pageScale)) {
+                                        horizontalLines.push(y);
+                                    }
+                                }
+                            }
+
+                            // Vertical line
+                            if (dx < settings.tolerance && dy > settings.lineThreshold) {
+                                const x = currentX * pageScale;
+                                const y1 = viewport.height - (Math.max(currentY, targetY) * pageScale);
+                                const y2 = viewport.height - (Math.min(currentY, targetY) * pageScale);
+
+                                // Check if line is within selected region
+                                if (isLineInRegion(x, x, y1, y2, 'vertical')) {
+                                    if (!verticalLines.some(line => Math.abs(line - x) < settings.tolerance * pageScale)) {
+                                        verticalLines.push(x);
+                                    }
+                                }
+                            }
+
+                            currentX = targetX;
+                            currentY = targetY;
+                            coordIndex += 2;
+                        } else if (op === pdfjsLib.OPS.rectangle) {
+                            const rx = coords[coordIndex] * pageScale;
+                            const ry = viewport.height - (coords[coordIndex + 1] * pageScale);
+                            const rw = coords[coordIndex + 2] * pageScale;
+                            const rh = coords[coordIndex + 3] * pageScale;
+
+                            // Add rectangle edges as lines (if in region)
+                            if (isPointInRegion(rx, ry) || isPointInRegion(rx + rw, ry - rh)) {
+                                if (!verticalLines.some(l => Math.abs(l - rx) < settings.tolerance * pageScale)) {
+                                    verticalLines.push(rx);
+                                }
+                                if (!verticalLines.some(l => Math.abs(l - (rx + rw)) < settings.tolerance * pageScale)) {
+                                    verticalLines.push(rx + rw);
+                                }
+                                if (!horizontalLines.some(l => Math.abs(l - ry) < settings.tolerance * pageScale)) {
+                                    horizontalLines.push(ry);
+                                }
+                                if (!horizontalLines.some(l => Math.abs(l - (ry - rh)) < settings.tolerance * pageScale)) {
+                                    horizontalLines.push(ry - rh);
+                                }
+                            }
+
+                            coordIndex += 4;
+                        }
+                        opIndex++;
+                    }
+                }
+            }
+
+            horizontalLines.sort((a, b) => a - b);
+            verticalLines.sort((a, b) => a - b);
+
+            console.log(`Detected: ${horizontalLines.length} horizontal, ${verticalLines.length} vertical lines`);
+
+            return { horizontal: horizontalLines, vertical: verticalLines };
+        }
+
+        function isPointInRegion(x, y) {
+            if (!selectedRegion) return true; // No region = accept all
+
+            return x >= selectedRegion.x &&
+                x <= selectedRegion.x + selectedRegion.width &&
+                y >= selectedRegion.y &&
+                y <= selectedRegion.y + selectedRegion.height;
+        }
+
+        function isLineInRegion(x1, x2, y1, y2, type) {
+            if (!selectedRegion) return true; // No region = accept all
+
+            const r = selectedRegion;
+
+            if (type === 'horizontal') {
+                // Horizontal line: check if y is in range and x overlaps
+                return y1 >= r.y && y1 <= r.y + r.height &&
+                    x2 >= r.x && x1 <= r.x + r.width;
+            } else {
+                // Vertical line: check if x is in range and y overlaps
+                return x1 >= r.x && x1 <= r.x + r.width &&
+                    y2 >= r.y && y1 <= r.y + r.height;
+            }
+        }
+
+        function createCellsFromLines(horizontalLines, verticalLines) {
+            const settings = getSettings();
+            const cells = [];
+
+            for (let row = 0; row < horizontalLines.length - 1; row++) {
+                for (let col = 0; col < verticalLines.length - 1; col++) {
+                    const x = verticalLines[col];
+                    const y = horizontalLines[row];
+                    const width = verticalLines[col + 1] - x;
+                    const height = horizontalLines[row + 1] - y;
+
+                    // Filter cells by minimum size AND by region (double check)
+                    if (width >= settings.minCellWidth && height >= settings.minCellHeight) {
+                        if (isPointInRegion(x + width / 2, y + height / 2)) {
+                            cells.push({
+                                x: x + 2,
+                                y: y + 2,
+                                width: width - 4,
+                                height: height - 4,
+                                row,
+                                col
+                            });
+                        }
+                    }
+                }
+            }
+
+            return cells;
+        }
+
+        // ============================================
+        // MAIN DETECTION FUNCTION
+        // ============================================
+        async function detectTableAndCreateFields() {
+            if (!pdfPage) {
+                alert("Bitte laden Sie zuerst ein PDF hoch.");
+                return;
+            }
+
+            setStatus('Erkenne Tabelle...', 'info');
+            clearAllFields();
+
+            try {
+                const { horizontal, vertical } = await detectLines();
+
+                if (horizontal.length < 2 || vertical.length < 2) {
+                    setStatus('Keine Tabelle gefunden', 'warning');
+                    showResults(`Keine ausreichenden Linien gefunden.
+                        <br>Horizontal: ${horizontal.length}, Vertikal: ${vertical.length}
+                        <br><br><strong>Tipp:</strong> Wählen Sie zuerst einen Bereich aus!`);
+                    return;
+                }
+
+                let cells = createCellsFromLines(horizontal, vertical);
+
+                const skipHeaders = document.getElementById('skipHeaders').checked;
+                if (skipHeaders && cells.length > 0) {
+                    const headerRow = cells[0]?.row;
+                    cells = cells.filter(c => c.row !== headerRow);
+                }
+
+                detectedCells = cells;
+
+                const container = document.getElementById('canvas-container');
+                const globalFontSize = document.getElementById('globalFontSize').value + 'px';
+
+                cells.forEach((cell, index) => {
+                    // Create wrapper div
+                    const wrapper = document.createElement('div');
+                    wrapper.className = 'field-wrapper';
+                    wrapper.style.left = cell.x + 'px';
+                    wrapper.style.top = cell.y + 'px';
+                    wrapper.style.width = cell.width + 'px';
+                    wrapper.style.height = cell.height + 'px';
+                    wrapper.dataset.index = index;
+
+                    // Create delete button
+                    const deleteBtn = document.createElement('button');
+                    deleteBtn.className = 'field-delete-btn';
+                    deleteBtn.innerHTML = '×';
+                    deleteBtn.title = 'Feld löschen';
+                    deleteBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        deleteField(wrapper);
+                    };
+
+                    // Create input field
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.className = 'table-cell-input';
+                    input.style.fontSize = globalFontSize;
+                    input.dataset.row = cell.row;
+                    input.dataset.col = cell.col;
+                    input.dataset.index = index;
+                    input.placeholder = `R${cell.row}C${cell.col}`;
+
+                    // Context menu for per-field settings
+                    input.addEventListener('contextmenu', (e) => {
+                        e.preventDefault();
+                        showContextMenu(e, input);
+                    });
+
+                    wrapper.appendChild(deleteBtn);
+                    wrapper.appendChild(input);
+                    container.appendChild(wrapper);
+                    cellInputs.push(input);
+                });
+
+                document.getElementById('fill-btn').disabled = false;
+
+                const regionInfo = selectedRegion ? ' (mit Bereich)' : ' (gesamtes PDF)';
+                setStatus(`${cells.length} Zellen erkannt ✓`, 'success');
+                showResults(`
+                    <div class="space-y-1">
+                        <div><strong>Modus:</strong>${regionInfo}</div>
+                        <div><strong>Horizontale Linien:</strong> ${horizontal.length}</div>
+                        <div><strong>Vertikale Linien:</strong> ${vertical.length}</div>
+                        <div><strong>Erkannte Zellen:</strong> ${cells.length}</div>
+                        <div><strong>Zeilen:</strong> ${new Set(cells.map(c => c.row)).size}</div>
+                        <div><strong>Spalten:</strong> ${new Set(cells.map(c => c.col)).size}</div>
+                    </div>
+                `);
+
+            } catch (err) {
+                console.error("Detection error:", err);
+                setStatus('Erkennungsfehler', 'warning');
+            }
+        }
+
+        // ============================================
+        // DATA FILLING
+        // ============================================
+        function fillWithHinrichsData() {
+            if (cellInputs.length === 0) {
+                alert("Bitte führen Sie zuerst die Tabellenerkennung durch.");
+                return;
+            }
+
+            const tableData = [
+                ["UK-Aufbiss", "2", "", "2", "04/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["NNH-Aufnahme", "1", "", "1", "04/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Schädel om", "1", "1", "1", "04/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Clementisch Aufnahme", "3", "", "3", "04/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Henkeltopf Aufnahme", "3", "", "3", "04/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Panoramaschichtaufn.", "15", "5", "15", "04/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["UK-Aufbiss", "1", "1", "1", "06/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["NNH-Aufnahme", "1", "", "1", "07/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Schädel om", "3", "1", "3", "06/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Clementisch Aufnahme", "2", "1", "2", "07/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Henkeltopf Aufnahme", "4", "1", "4", "07/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Panoramaschichtaufn.", "13", "3", "13", "06/24", "Prof. Dr. Dr. J. Wiltfang", ""],
+                ["Panoramaschichtaufn.", "16", "", "16", "09/25", "", ""]
+            ];
+
+            const rowGroups = {};
+            cellInputs.forEach(input => {
+                const row = parseInt(input.dataset.row);
+                if (!rowGroups[row]) rowGroups[row] = [];
+                rowGroups[row].push(input);
+            });
+
+            const sortedRows = Object.keys(rowGroups).map(Number).sort((a, b) => a - b);
+
+            sortedRows.forEach((rowNum, dataRowIndex) => {
+                if (dataRowIndex >= tableData.length) return;
+
+                const rowInputs = rowGroups[rowNum].sort((a, b) =>
+                    parseInt(a.dataset.col) - parseInt(b.dataset.col)
+                );
+
+                const rowData = tableData[dataRowIndex];
+
+                rowInputs.forEach((input, colIndex) => {
+                    if (colIndex < rowData.length && rowData[colIndex]) {
+                        input.value = rowData[colIndex];
+                    }
+                });
+            });
+
+            setStatus('Daten eingefügt ✓', 'success');
+        }
+
+        // ============================================
+        // PDF SAVING
+        // ============================================
+        async function downloadPdf() {
+            if (!pdfBytes) return;
+
+            setStatus('Speichere PDF...', 'info');
+
+            try {
+                const { PDFDocument, StandardFonts, rgb } = PDFLib;
+                const pdfDocWrite = await PDFDocument.load(pdfBytes);
+                const pages = pdfDocWrite.getPages();
+                const firstPage = pages[0];
+                const { width, height } = firstPage.getSize();
+
+                const container = document.getElementById('canvas-container');
+                const canvasWidth = container.offsetWidth;
+                const canvasHeight = container.offsetHeight;
+
+                const scaleX = width / canvasWidth;
+                const scaleY = height / canvasHeight;
+
+                const helveticaFont = await pdfDocWrite.embedFont(StandardFonts.Helvetica);
+
+                cellInputs.forEach(input => {
+                    const text = input.value.trim();
+                    if (!text) return;
+
+                    // Get wrapper for position (input is now inside wrapper)
+                    const wrapper = input.closest('.field-wrapper');
+                    if (!wrapper) return;
+
+                    const cssLeft = parseFloat(wrapper.style.left);
+                    const cssTop = parseFloat(wrapper.style.top);
+                    const wrapperHeight = parseFloat(wrapper.style.height);
+
+                    // Get font size from input using computedStyle for reliability
+                    const computedStyle = window.getComputedStyle(input);
+                    let fontSize = parseFloat(computedStyle.fontSize) || 10;
+                    // Use font size more directly - just minor adjustment for PDF rendering
+                    // 16px in browser → ~10-11 points in PDF (readable size)
+                    fontSize = fontSize * 0.7;
+
+                    const x = cssLeft * scaleX + 2;
+                    const y = height - (cssTop * scaleY) - (wrapperHeight * scaleY * 0.7);
+
+                    firstPage.drawText(text, {
+                        x: x,
+                        y: y,
+                        size: fontSize,
+                        font: helveticaFont,
+                        color: rgb(0, 0, 0),
+                    });
+                });
+
+                const pdfBytesSaved = await pdfDocWrite.save();
+
+                const blob = new Blob([pdfBytesSaved], { type: 'application/pdf' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = 'Sachkundeerwerb_Ausgefuellt.pdf';
+                link.click();
+
+                setStatus('PDF gespeichert ✓', 'success');
+
+            } catch (err) {
+                console.error(err);
+                setStatus('Speicherfehler', 'warning');
+            }
+        }
+
+        // ============================================
+        // UTILITIES
+        // ============================================
+        function getSettings() {
+            return {
+                minCellWidth: parseInt(document.getElementById('minCellWidth').value) || 30,
+                minCellHeight: parseInt(document.getElementById('minCellHeight').value) || 12,
+                lineThreshold: parseInt(document.getElementById('lineThreshold').value) || 20,
+                tolerance: parseInt(document.getElementById('tolerance').value) || 3
+            };
+        }
+
+        function clearAllFields() {
+            // Remove wrapper elements (which contain the inputs)
+            document.querySelectorAll('.field-wrapper').forEach(wrapper => wrapper.remove());
+            cellInputs = [];
+            detectedCells = [];
+            document.getElementById('fill-btn').disabled = true;
+            document.getElementById('detection-results').classList.add('hidden');
+        }
+
+        function setStatus(message, type) {
+            const area = document.getElementById('status-area');
+            area.innerHTML = `<span class="status-chip status-${type}">${message}</span>`;
+        }
+
+        function showResults(html) {
+            const container = document.getElementById('detection-results');
+            const content = document.getElementById('results-content');
+            content.innerHTML = html;
+            container.classList.remove('hidden');
+        }
+
+        // ============================================
+        // FIELD MANAGEMENT
+        // ============================================
+        let currentContextField = null;
+
+        function deleteField(wrapper) {
+            const input = wrapper.querySelector('input');
+            const index = cellInputs.indexOf(input);
+            if (index > -1) {
+                cellInputs.splice(index, 1);
+            }
+            wrapper.remove();
+            setStatus(`Feld gelöscht (${cellInputs.length} übrig)`, 'info');
+        }
+
+        function deleteCurrentField() {
+            if (currentContextField) {
+                const wrapper = currentContextField.closest('.field-wrapper');
+                if (wrapper) deleteField(wrapper);
+            }
+            hideContextMenu();
+        }
+
+        function showContextMenu(e, input) {
+            currentContextField = input;
+            const menu = document.getElementById('context-menu');
+            menu.style.left = e.clientX + 'px';
+            menu.style.top = e.clientY + 'px';
+            menu.classList.add('visible');
+        }
+
+        function hideContextMenu() {
+            document.getElementById('context-menu').classList.remove('visible');
+            currentContextField = null;
+        }
+
+        function setFieldFontSize(size) {
+            if (currentContextField) {
+                currentContextField.style.fontSize = size + 'px';
+            }
+            hideContextMenu();
+        }
+
+        function applyGlobalFontSize() {
+            const size = document.getElementById('globalFontSize').value + 'px';
+            cellInputs.forEach(input => {
+                input.style.fontSize = size;
+            });
+            setStatus(`Schriftgröße ${size} angewendet`, 'success');
+        }
+
+        // Close context menu on click outside
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#context-menu')) {
+                hideContextMenu();
+            }
+        });
+    </script>
+</body>
+
+</html>
